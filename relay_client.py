@@ -34,7 +34,7 @@ class Relay:
 
     async def request(self, method: str, path: str, body: dict | None = None, headers: dict | None = None):
         data = json.dumps(body).encode() if body is not None else None
-        initial_headers = headers.copy()
+        initial_headers = headers.copy() if headers is not None else {}
         while True:
             headers = initial_headers.copy()
             headers["Content-Type"] = "application/json"
@@ -126,23 +126,24 @@ async def main() -> None:
     print(f"run {run_id} started, ends at {ts_to_datetime(run["ends_at"])}")
 
     cursor = 0
-    while True:
-        status, feed = await relay.request("GET", f"/v1/runs/{run_id}/feed?cursor={cursor}")
+    async with asyncio.TaskGroup() as tg:
+        while True:
+            status, feed = await relay.request("GET", f"/v1/runs/{run_id}/feed?cursor={cursor}")
 
-        if status != 200:
-            print("feed error:", status, feed)
-            break
+            if status != 200:
+                print("feed error:", status, feed)
+                break
 
-        async with asyncio.TaskGroup() as tg:
             for delivery in feed["items"]:
                 print("recv", delivery["id"], delivery["seq"], ts_to_datetime(delivery["not_before"]), ts_to_datetime(delivery["due_by"]))
                 tg.create_task(process_delivery(delivery, run_id, nonce, relay))
-        cursor = feed["next_cursor"]
 
-        status, state = await relay.request("GET", f"/v1/runs/{run_id}")
-        if status == 200 and state.get("status") != "running":
-            print("run finished:", state)
-            break
+            cursor = feed["next_cursor"]
+
+            status, state = await relay.request("GET", f"/v1/runs/{run_id}")
+            if status == 200 and state.get("status") != "running":
+                print("run finished:", state)
+                break
 
 
 if __name__ == "__main__":
